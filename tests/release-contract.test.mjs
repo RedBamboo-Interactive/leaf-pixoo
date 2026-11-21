@@ -3,7 +3,7 @@ import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import test from "node:test"
-import { buildMetadata, canonical, hashFile, PERMISSIONS, SHARED, SLOTS, validateExactVersionOverride, validateInput } from "../scripts/release/metadata.mjs"
+import { buildMetadata, canonical, checkDependencyCommits, hashFile, PERMISSIONS, SHARED, SLOTS, validateExactVersionOverride, validateInput } from "../scripts/release/metadata.mjs"
 
 const root = resolve(import.meta.dirname, "..")
 const read = (path) => readFileSync(join(root, path), "utf8").replaceAll("\r\n", "\n")
@@ -57,9 +57,10 @@ test("permissions stay within the RedLeaf release definition permission ceiling"
   assert.deepEqual(PERMISSIONS.map((item) => `${item.kind}:${item.target}`).sort(), ceiling)
 })
 
-test("release inputs use Leaf.Sdk source and the shared RedBamboo packages as local links", () => {
-  assert.equal(producer.leafSdk.repository, "RedBamboo-Interactive/redleaf")
-  assert.equal(producer.leafSdk.sourcePath, "src/Leaf.Sdk")
+test("release inputs use Leaf.Sdk source and the shared RedBamboo packages as local links, never their commits", () => {
+  assert.deepEqual(producer.leafSdk, { repository: "RedBamboo-Interactive/redleaf", sourcePath: "src/Leaf.Sdk" })
+  assert.equal("redleafReleaseToolCommit" in producer, false)
+  assert.deepEqual(Object.keys(producer.redbamboo).sort(), ["inputs", "lockPath", "repository"])
   assert.equal(producer.redbamboo.repository, "RedBamboo-Interactive/redbamboo-packages")
   assert.deepEqual(producer.redbamboo.inputs.map((item) => [item.id, item.name, item.sourcePath]), SHARED)
   for (const [, name, sourcePath] of SHARED) assert.equal(packageJson.dependencies[name], `link:../../redbamboo-packages/${sourcePath}`)
@@ -86,6 +87,8 @@ test("metadata is deterministic, compact, manifest-derived, and channel-neutral"
     pixooUrl: "https://github.com/RedBamboo-Interactive/leaf-pixoo.git",
     leafSdkUrl: "https://github.com/RedBamboo-Interactive/redleaf.git",
     redbambooUrl: "https://github.com/RedBamboo-Interactive/redbamboo-packages.git",
+    redleafCommit: "1".repeat(40),
+    redbambooCommit: "2".repeat(40),
     builtAt: "2026-08-08T12:00:00.000Z",
   }
   const first = canonical(buildMetadata(validProducer(), manifest, source))
@@ -96,4 +99,31 @@ test("metadata is deterministic, compact, manifest-derived, and channel-neutral"
   assert.deepEqual(metadata.sboms, [])
   assert.deepEqual(metadata.dependencyLocks.map((item) => item.id).sort(), ["backend-nuget-lock", "redbamboo-pnpm-lock", "tests-nuget-lock", "web-pnpm-lock"])
   assert.deepEqual(metadata.buildInputs.map((item) => item.id).sort(), ["leaf-sdk", "redbamboo-ui", "redbamboo-utility"])
+  // The builder-supplied commits are recorded exactly where the signed record and announcements read them.
+  assert.equal(metadata.toolchain.releaseTool, "1".repeat(40))
+  assert.deepEqual(Object.fromEntries(metadata.buildInputs.map((item) => [item.id, item.commit])), {
+    "leaf-sdk": "1".repeat(40),
+    "redbamboo-ui": "2".repeat(40),
+    "redbamboo-utility": "2".repeat(40),
+  })
+})
+
+test("a committed dependency commit fails closed before release output", () => {
+  for (const input of [
+    { ...validProducer(), redleafReleaseToolCommit: "1".repeat(40) },
+    { ...validProducer(), leafSdk: { ...producer.leafSdk, commit: "1".repeat(40) } },
+    { ...validProducer(), redbamboo: { ...producer.redbamboo, commit: "2".repeat(40) } },
+  ]) assert.throws(() => validateInput(input, manifest, packageJson), /builder inputs/)
+})
+
+test("the builder-supplied commits must be exact and name the checkouts that were built", () => {
+  const redleaf = "1".repeat(40)
+  const redbamboo = "2".repeat(40)
+  const checkouts = { leafSdk: redleaf, redleaf, redbamboo }
+  assert.doesNotThrow(() => checkDependencyCommits({ redleaf, redbamboo }, checkouts))
+  assert.throws(() => checkDependencyCommits({ redleaf: "1".repeat(7), redbamboo }, checkouts), /--redleaf-commit must be one full lowercase commit SHA/)
+  assert.throws(() => checkDependencyCommits({ redleaf, redbamboo: "A".repeat(40) }, checkouts), /--redbamboo-commit must be one full lowercase commit SHA/)
+  assert.throws(() => checkDependencyCommits({ redleaf, redbamboo }, { ...checkouts, leafSdk: "3".repeat(40) }), /Leaf\.Sdk checkout is at 3{40}, but the builder supplied 1{40}/)
+  assert.throws(() => checkDependencyCommits({ redleaf, redbamboo }, { ...checkouts, redleaf: "3".repeat(40) }), /RedLeaf release tool checkout/)
+  assert.throws(() => checkDependencyCommits({ redleaf, redbamboo }, { ...checkouts, redbamboo: "3".repeat(40) }), /RedBamboo checkout/)
 })
