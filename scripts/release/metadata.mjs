@@ -128,7 +128,8 @@ export function checkDependencyCommits(supplied, checkouts) {
   ]) if (actual !== expected) fail(`The ${label} checkout is at ${actual}, but the builder supplied ${expected}.`)
 }
 
-export function buildMetadata(input, manifest, source) {
+export function buildMetadata(input, manifest, source, targetOs = input.targetPlatform.operatingSystem) {
+  if (!["windows", "linux"].includes(targetOs)) fail("Target OS must be windows or linux.")
   const compatibility = { kernelApi: manifest.kernelApi }
   addOptional(compatibility, "computeApi", manifest.computeApi)
   addOptional(compatibility, "productVersion", manifest.productVersion)
@@ -137,7 +138,7 @@ export function buildMetadata(input, manifest, source) {
     metadataType: "redleaf-extension-release-metadata",
     classification: input.classification,
     compatibility,
-    targetPlatform: input.targetPlatform,
+    targetPlatform: { ...input.targetPlatform, operatingSystem: targetOs },
     buildId: `source-${source.pixooCommit}`,
     builtAt: source.builtAt,
     repository: { id: input.component.id, repositoryUrl: source.pixooUrl, commit: source.pixooCommit },
@@ -160,6 +161,7 @@ export function buildMetadata(input, manifest, source) {
 }
 
 export function validateDescriptor(descriptor, metadata, artifactPath, lockFiles, manifest) {
+  if (canonical(descriptor.targetPlatform) !== canonical(metadata.targetPlatform)) fail("Descriptor target platform does not match metadata.")
   const artifact = facts(artifactPath)
   if (descriptor.componentId !== "pixoo" || descriptor.version !== manifest.version || descriptor.classification !== "optional" || descriptor.componentKind !== "extension") fail("Descriptor Pixoo identity/classification is invalid.")
   same(descriptor.compatibility, metadata.compatibility, "descriptor compatibility")
@@ -181,7 +183,7 @@ function args(values) {
     if (!values[i]?.startsWith("--") || values[i + 1] === undefined) fail("Arguments must use --name value.")
     parsed.set(values[i].slice(2), values[i + 1])
   }
-  return (name) => parsed.get(name) ?? fail(`--${name} is required.`)
+  return (name, fallback) => parsed.get(name) ?? fallback ?? fail(`--${name} is required.`)
 }
 
 function collect(get) {
@@ -224,7 +226,7 @@ function collect(get) {
     redleafCommit: supplied.redleaf,
     redbambooCommit: supplied.redbamboo,
     builtAt,
-  })
+  }, get("target-os", input.targetPlatform.operatingSystem))
   const locks = {
     "backend-nuget-lock": resolve(repository, "src/Leaf.Plugins.Pixoo/packages.lock.json"),
     "redbamboo-pnpm-lock": resolve(redbamboo, input.redbamboo.lockPath),
