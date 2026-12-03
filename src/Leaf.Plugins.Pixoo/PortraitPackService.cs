@@ -36,7 +36,8 @@ public sealed class PortraitPackService(
     IExecutionTokens? executionTokens,
     HttpClient http,
     IVideoFrameDecoder decoder,
-    PortraitClipSettings settings) : IPortraitPackCache, IDisposable
+    PortraitClipSettings settings,
+    TimeProvider? clock = null) : IPortraitPackCache, IDisposable
 {
     // RedLeaf rejects plugin system execution tokens longer than 15 minutes.
     internal static readonly TimeSpan ExecutionTokenLifetime = TimeSpan.FromMinutes(14);
@@ -53,6 +54,9 @@ public sealed class PortraitPackService(
     private readonly ConcurrentDictionary<Guid, PortraitPackStatus> statuses = new();
     private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<string, PortraitClipStatus>> clipStatuses = new();
     private readonly ConcurrentDictionary<Guid, DateTimeOffset> failedAt = new();
+    // A stored asset could not be reached: hold ordinary scheduling until its RetryAfter, not the failure cooldown.
+    private readonly ConcurrentDictionary<Guid, DateTimeOffset> unavailableUntil = new();
+    private readonly TimeProvider time = clock ?? TimeProvider.System;
     public event Func<Guid, Task>? PackReady;
 
     public PortraitPack? Current(Guid agentId) => current.GetValueOrDefault(agentId);
@@ -64,11 +68,16 @@ public sealed class PortraitPackService(
         return status with { Clips = ClipSnapshot(agentId) };
     }
 
-    public void Schedule(Guid agentId, bool sourceChanged = false)
+    public void Schedule(Guid agentId, bool sourceChanged = false) => _ = ScheduleAsync(agentId, sourceChanged);
+
+    /// <summary>The build <see cref="Schedule"/> starts or joins, or the current pack when it is held back.</summary>
+    internal Task<PortraitPack?> ScheduleAsync(Guid agentId, bool sourceChanged = false)
     {
-        if (!sourceChanged && failedAt.TryGetValue(agentId, out var failed)
-            && DateTimeOffset.UtcNow - failed < settings.AgentFailureCooldown) return;
-        _ = GetBuild(agentId, force: false);
+        var now = time.GetUtcNow();
+        if (!sourceChanged && (failedAt.TryGetValue(agentId, out var failed) && now - failed < settings.AgentFailureCooldown
+                || unavailableUntil.TryGetValue(agentId, out var until) && now < until))
+            return Task.FromResult(Current(agentId));
+        return GetBuild(agentId, force: false);
     }
 
     public async Task HandleEntityUpdatedAsync(JsonObject payload, CancellationToken ct = default)
@@ -101,6 +110,7 @@ public sealed class PortraitPackService(
     private async Task<PortraitPack?> BuildAsync(Guid agentId, bool force, CancellationToken ct)
     {
         SourcePortrait? source = null;
+        unavailableUntil.TryRemove(agentId, out _);
         try
         {
             source = await ResolveSourceAsync(agentId, ct);
@@ -114,7 +124,12 @@ public sealed class PortraitPackService(
             var active = current.GetValueOrDefault(agentId);
             if (!force && active is not null
                 && !PortraitSourceFingerprint.RequiresRebuild(active.Provenance.SourceHash, source.Hash)
-                && HasAllPrimaryClips(active)) return active;
+                && HasAllPrimaryClips(active))
+            {
+                if (statuses.GetValueOrDefault(agentId)?.State == "unavailable")
+                    SetOverall(agentId, "ready", source.AssetId, source.Hash, null);
+                return active;
+            }
 
             SetOverall(agentId, "checking-cache", source.AssetId, source.Hash, null);
             var prepared = builder.Prepare(source.Bytes);
@@ -207,6 +222,12 @@ public sealed class PortraitPackService(
                     await ActivateAsync(agentId, pack);
                     return true;
                 }
+                catch (AssetUnavailableException ex)
+                {
+                    // Not a failed attempt: the next attempt would only spend another job on a new seed.
+                    SetClip(agentId, spec, "unavailable", attempt, admittedJobId, Compact(ex.Message, 400));
+                    throw;
+                }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     var message = Compact(ex.Message, 400);
@@ -219,7 +240,7 @@ public sealed class PortraitPackService(
 
             if (failures.Count > 0)
             {
-                failedAt[agentId] = DateTimeOffset.UtcNow;
+                failedAt[agentId] = time.GetUtcNow();
                 SetOverall(agentId, "ready-partial", source.AssetId, source.Hash, string.Join("; ", failures));
             }
             else
@@ -229,13 +250,27 @@ public sealed class PortraitPackService(
             }
             return pack;
         }
+        catch (AssetUnavailableException ex)
+        {
+            // The pack is not broken and nothing more is generated: keep what is shown and build again
+            // on the first Schedule after RetryAfter (snapshot, status, device or Agent change).
+            var retryAt = time.GetUtcNow() + Clamp(ex.RetryAfter, TimeSpan.Zero, settings.AgentFailureCooldown);
+            unavailableUntil[agentId] = retryAt;
+            SetOverall(agentId, "unavailable", source?.AssetId, source?.Hash,
+                $"Stored asset {ex.AssetId} cannot be reached right now; the current display pack stays in use. "
+                + $"Retrying after {retryAt.UtcDateTime:yyyy-MM-dd HH:mm:ss}Z.");
+            return current.GetValueOrDefault(agentId);
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            failedAt[agentId] = DateTimeOffset.UtcNow;
+            failedAt[agentId] = time.GetUtcNow();
             SetOverall(agentId, "failed", source?.AssetId, source?.Hash, Compact(ex.Message, 500));
             return current.GetValueOrDefault(agentId);
         }
     }
+
+    private static TimeSpan Clamp(TimeSpan value, TimeSpan minimum, TimeSpan maximum)
+        => value < minimum ? minimum : value > maximum ? maximum : value;
 
     private async Task ActivateAsync(Guid agentId, PortraitPack pack)
     {
@@ -501,7 +536,10 @@ public sealed class PortraitPackService(
                         entity.Data["generated_at"]?.GetValue<DateTimeOffset>() ?? entity.CreatedAt), clips);
                 return new(entity.Id, pack);
             }
-            catch { /* Ignore malformed historical candidates. */ }
+            catch (Exception ex) when (ex is not AssetUnavailableException and not OperationCanceledException)
+            {
+                /* Ignore malformed historical candidates. An unreachable one is not malformed: let it end the build. */
+            }
         }
         return null;
     }

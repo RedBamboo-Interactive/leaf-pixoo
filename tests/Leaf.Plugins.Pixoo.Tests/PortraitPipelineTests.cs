@@ -253,7 +253,7 @@ public sealed class PortraitPipelineTests
                 0,
                 DateTimeOffset.UnixEpoch));
 
-    private static byte[] SyntheticPortrait()
+    internal static byte[] SyntheticPortrait()
     {
         using var bitmap = new SKBitmap(1024, 1024, SKColorType.Rgba8888, SKAlphaType.Opaque);
         bitmap.Erase(new SKColor(30, 48, 68));
@@ -274,7 +274,7 @@ public sealed class PortraitPipelineTests
         return encoded.ToArray();
     }
 
-    private static byte[] SyntheticPortraitWithRaisedHandAndSkinColouredTop()
+    internal static byte[] SyntheticPortraitWithRaisedHandAndSkinColouredTop()
     {
         using var bitmap = new SKBitmap(1024, 1024, SKColorType.Rgba8888, SKAlphaType.Opaque);
         bitmap.Erase(new SKColor(24, 31, 40));

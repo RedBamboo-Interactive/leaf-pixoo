@@ -43,7 +43,7 @@ test("Pixoo is one optional versioned backend-plus-frontend extension", () => {
 })
 
 test("manifest compatibility, capabilities, slots, and permissions are reconciled exactly", () => {
-  assert.equal(manifest.kernelApi, "^0.1.0")
+  assert.equal(manifest.kernelApi, "^0.1.20")
   assert.equal(manifest.computeApi, undefined)
   assert.equal(manifest.productVersion, undefined)
   assert.deepEqual(manifest.requires, ["entities", "nova"])

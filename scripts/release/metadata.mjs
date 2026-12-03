@@ -99,7 +99,7 @@ export function validateInput(input, manifest, packageJson) {
   if (input.targetPlatform.operatingSystem !== "windows" || input.targetPlatform.architecture !== "x64") fail("Pixoo Release output must target windows/x64.")
   if (input.backendProject !== "src/Leaf.Plugins.Pixoo/Leaf.Plugins.Pixoo.csproj" || input.testProject !== "tests/Leaf.Plugins.Pixoo.Tests/Leaf.Plugins.Pixoo.Tests.csproj" || input.frontendDirectory !== "web") fail("Pixoo build or test paths are invalid.")
   if (input.component.id !== "pixoo" || input.component.kind !== "extension" || input.component.version !== manifest.version) fail("Producer component identity must match plugin.json.")
-  if (manifest.id !== "pixoo" || manifest.kernelApi !== "^0.1.0" || manifest.computeApi !== undefined || manifest.productVersion !== undefined) fail("Pixoo compatibility drifted.")
+  if (manifest.id !== "pixoo" || manifest.kernelApi !== "^0.1.20" || manifest.computeApi !== undefined || manifest.productVersion !== undefined) fail("Pixoo compatibility drifted.")
   if (manifest.backend?.assembly !== "Leaf.Plugins.Pixoo" || manifest.backend?.apiNamespace !== "extensions" || !manifest.frontend) fail("plugin.json must describe the Pixoo backend-plus-frontend extension.")
   if (manifest.frontend.package !== packageJson.name || packageJson.name !== "@redbamboo/plugin-pixoo" || packageJson.version !== manifest.version) fail("Pixoo frontend identity does not match plugin.json.")
   if (manifest.build !== undefined) fail("Source plugin.json must not contain Release build evidence.")

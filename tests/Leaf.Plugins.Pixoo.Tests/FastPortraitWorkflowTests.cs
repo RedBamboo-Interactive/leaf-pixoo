@@ -63,12 +63,12 @@ public sealed class FastPortraitWorkflowTests
         Assert.Contains("617", error.Message);
     }
 
-    private static LeafEntity Workflow(string slug, JsonObject graph)
+    internal static LeafEntity Workflow(string slug, JsonObject graph)
         => new(Guid.NewGuid(), "comfyui-workflow", slug, slug,
             new JsonObject { ["workflow_json"] = graph }, DateTimeOffset.UnixEpoch,
             DateTimeOffset.UnixEpoch, "fixture");
 
-    private static JsonObject BaseGraph()
+    internal static JsonObject BaseGraph()
     {
         var graph = new JsonObject();
         foreach (var id in new[] { "16", "527", "528", "529", "536", "537", "580", "583", "617", "619", "621", "622", "579", "623" })
@@ -76,7 +76,7 @@ public sealed class FastPortraitWorkflowTests
         return graph;
     }
 
-    private static JsonObject QuietGraph()
+    internal static JsonObject QuietGraph()
     {
         var graph = new JsonObject();
         foreach (var id in new[] { "175", "176", "177", "178", "181", "182" })
