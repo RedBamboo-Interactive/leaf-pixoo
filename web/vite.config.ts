@@ -14,8 +14,8 @@ export default defineConfig(({command})=>{
     name:'pixoo',filename:'remoteEntry.js',exposes:{'.':'./src/index.tsx'},
     shared:{react:{singleton:true,requiredVersion:false},'react/jsx-runtime':{singleton:true,requiredVersion:false},
       'react-dom':{singleton:true,requiredVersion:false},'react-dom/client':{singleton:true,requiredVersion:false},
-      '@redbamboo/ui':{singleton:true,requiredVersion:false},
-      '@redbamboo/utility':{singleton:true,requiredVersion:false}},dts:false,
+      '@redbamboo/ui':{singleton:true,requiredVersion:false,import:false},
+      '@redbamboo/utility':{singleton:true,requiredVersion:false,import:false}},dts:false,
   })] : [])],
   define:{
     'process.env.NODE_ENV':JSON.stringify(command==='build'?'production':'development'),
